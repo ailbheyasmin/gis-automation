@@ -1,0 +1,152 @@
+# Importing all neccessary modules
+import sys
+import pandas as pd
+import requests
+from arcgis.gis import GIS
+from arcgis.gis import *
+from arcgis.features import FeatureLayer, FeatureLayerCollection
+from arcgis.geometry import project
+print("Script successfully initialised")
+
+# Helper f(x)
+def first_populated(attrs, field_names):
+    '''
+    Returns the first populated field value
+    found in the supplied list of field names.
+    '''
+
+    for field in field_names:
+
+        value = attrs.get(field)
+
+        if value not in [None, ""]:
+            return value
+
+    return None
+
+# Configuring the registry item and table
+registry_item = gis.content.get('9a520d46b0044a51a500ec83a408afa1')
+index_item = gis.content.get('646aa427232b4e7d9f836ef6bd84c0d8')
+index_layer = index_item.layers[0]
+
+print(f"Form Registry Item: {registry_item.title}\n Type: {registry_item.type}")
+print(registry_item.type)
+
+print(f"Target Layer: {index_item.title}")
+
+# Building the form registry table
+registry_table = FeatureLayer(
+    registry_item.url + "/0",
+    gis=gis
+)
+
+print(f"Registry Table: {registry_table.properties.name}")
+
+registry_records = registry_table.query(where="1=1",out_fields="*").features
+
+print(f"Retrieved {len(registry_records)} from Stations Forms Table.")
+
+# Building an output collection
+output_features = []
+
+seen_globalids = set()
+
+survey_count = 0
+submission_count = 0
+duplicate_count = 0
+error_count = 0
+
+# Registry records loop
+for record in registry_records:
+
+    registry_attrs = record.attributes
+
+    survey_name = registry_attrs.get("survey_name")
+    survey_code = registry_attrs.get("form_code")
+    survey_type = registry_attrs.get("form_type")
+    survey_itemid = registry_attrs.get("survey_itemid")
+    feature_layer_itemid = registry_attrs.get("feature_layer_itemid")
+
+    if not feature_layer_itemid:
+        print(f"Skipping {survey_name} - no feature layer item ID!")
+        continue
+
+    try:
+            
+        source_item = gis.content.get(
+            feature_layer_itemid
+        )
+
+        if source_item is None:
+            print(f"Unable to locate and open item: {feature_layer_itemid}")
+            continue
+
+        print(f"Processing {survey_name}...")
+
+        flc = FeatureLayerCollection.fromitem(source_item)
+
+        if not flc.layers:
+            print(f"No layers found for {survey_name}")
+            continue
+
+        survey_layer = flc.layers[0]
+
+        layer_name = survey_layer.properties.name
+
+        survey_features = survey_layer.query(where="1=1",out_fields="*",return_geometry=True).features
+
+        survey_count += 1
+
+        print(f"Retrieved {len(survey_features)} submissions")
+
+        for submission in survey_features:
+
+            submission_count += 1
+
+            attrs = submission.attributes
+
+            globalid = attrs.get("globalid")
+
+            if not globalid:
+                continue
+
+            # Duplicate protection
+            if globalid in seen_globalids:
+
+                duplicate_count += 1
+
+                continue
+
+            seen_globalids.add(globalid)
+
+            geometry = submission.geometry
+
+            output_feature = {
+                "attributes": {
+                    "source_globalid":globalid,
+                    "survey_itemid":survey_itemid,
+                    "parent_asset_id":attrs.get("parentglobalid"),
+                    "form_name":layer_name,
+                    "form_fullname":survey_name,
+                    "project_name":first_populated(attrs,["project_name","station_project_name"]),
+                    "operative_name":first_populated(attrs,["operative_name","station_operative_name"]),
+                    "picw_name":first_populated(attrs,["picw_name","station_picw_name"]),
+                    "source_layer_id":feature_layer_itemid,
+                    "submission_date":attrs.get("CreationDate"),
+                    "latitude":geometry.get("y") if geometry else None,
+                    "longitude":geometry.get("x") if geometry else None,
+                    "form_type":survey_type,
+                    "form_code":survey_code
+                },
+
+                # Retrieving geometries for each feature
+                "geometry":geometry
+            }
+
+            output_features.append(output_feature)
+
+    except Exception as e:
+
+        error_count += 1
+
+        print(f"ERROR - Unable to process {survey_name}: {e}")
