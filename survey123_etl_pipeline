@@ -13,6 +13,8 @@ def first_populated(attrs, field_names):
     '''
     Returns the first populated field value
     found in the supplied list of field names.
+    Designed to handle slight variations and 
+    discrepancies in XLSForm field names.
     '''
 
     for field in field_names:
@@ -30,7 +32,6 @@ index_item = gis.content.get('646aa427232b4e7d9f836ef6bd84c0d8')
 index_layer = index_item.layers[0]
 
 print(f"Form Registry Item: {registry_item.title}\n Type: {registry_item.type}")
-print(registry_item.type)
 
 print(f"Target Layer: {index_item.title}")
 
